@@ -1,0 +1,74 @@
+name: pipeline
+on:
+  push:
+    branches: [main]
+  schedule:
+    # Hourly: the hour rule judges hourly buckets. Minute 7, off the top of the hour where GitHub
+    # documents load-related delays; the minute is free (the rule judges the last complete hour).
+    - cron: "7 * * * *"
+  workflow_dispatch:
+
+# Read-only by default; only the deploy job gets the Pages permissions.
+permissions:
+  contents: read
+
+# One run at a time: the state file is restored, changed and saved by a single run.
+concurrency:
+  group: pipeline
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    # Basis: the slowest local run of the tests, a poll and a build was 4.7 s, so 3x that is 14 s of work;
+    # runner setup and pip install are not measured offline. 5 minutes until the first real run gives a
+    # duration to take 3x from. The default of 360 minutes would hold the queue for 6 hours on a hang.
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: pip install -e '.[dev]'
+      - run: python -m pytest -q
+      # State: actions/cache holds seismograph.db between runs (no commits). Each run saves under a
+      # new key; restore-keys takes the closest match, the most recently created. The run picks the
+      # week feed itself when the store is empty or its newest event is over a day old.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: state/seismograph.db
+          key: seismograph-db-none
+          restore-keys: seismograph-db-
+      - id: run
+        run: |
+          mkdir -p state
+          python -m seismograph run --db state/seismograph.db --prune
+      # These two steps still run after a failed fetch, so the failed run row is saved with the state.
+      # The page is not deployed after a failure: the last deployed page stays up and its script shows
+      # the stale banner once it is two hours old.
+      - if: ${{ !cancelled() && steps.run.conclusion != 'skipped' }}
+        run: python -m seismograph build-site --db state/seismograph.db --out site
+      - if: ${{ !cancelled() && steps.run.conclusion != 'skipped' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: state/seismograph.db
+          key: seismograph-db-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5  # same basis as the build job
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

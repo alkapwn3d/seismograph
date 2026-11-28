@@ -1,0 +1,20 @@
+[project]
+name = "seismograph"
+version = "0.1.0"
+description = "Polls the USGS earthquake feed, stores events in SQLite, alerts on unusual ones, fails loudly."
+requires-python = ">=3.11"
+dependencies = ["requests"]
+
+[project.optional-dependencies]
+dev = ["pytest", "pyyaml"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
