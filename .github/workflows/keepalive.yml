@@ -12,7 +12,7 @@ permissions:
 jobs:
   enable:
     runs-on: ubuntu-latest
-    timeout-minutes: 5  # two API calls; same cap as the pipeline jobs
+    timeout-minutes: 1  # one step of API calls, like the deploy job (slowest 12 s, 3 runs); its cap
     steps:
       - env:
           GH_TOKEN: ${{ github.token }}
