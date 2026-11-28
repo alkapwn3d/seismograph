@@ -20,10 +20,10 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    # Basis: the slowest local run of the tests, a poll and a build was 4.7 s, so 3x that is 14 s of work;
-    # runner setup and pip install are not measured offline. 5 minutes until the first real run gives a
-    # duration to take 3x from. The default of 360 minutes would hold the queue for 6 hours on a hang.
-    timeout-minutes: 5
+    # Basis: the slowest real build so far took 19 s (2 runs). The slowest legitimate fetch is 4 attempts
+    # of 30 s plus up to 21 s of backoff (fetch.py), 141 s, so a run can need about 160 s; 3 minutes.
+    # The default of 360 minutes would hold the queue for 6 hours on a hang.
+    timeout-minutes: 3
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -62,7 +62,7 @@ jobs:
   deploy:
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 5  # same basis as the build job
+    timeout-minutes: 1  # slowest real deploy so far 11 s (2 runs); 3x that, rounded up to a minute
     permissions:
       pages: write
       id-token: write
