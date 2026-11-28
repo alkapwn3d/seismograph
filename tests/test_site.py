@@ -176,3 +176,25 @@ def test_run_with_prune_flag_drops_rows_older_than_seven_days(tmp_path):
     s = FakeSession([FakeResp(200, {"features": [feature("old", ms(old), ms(old), 1.0)]})])
     assert cli.main(["run", "--db", str(db), "--prune"], session=s, sleep=lambda x: None) == 0
     assert store.connect(db).execute("select count(*) from events").fetchone()[0] == 0
+
+
+def test_alerts_tile_and_rule_label_read_as_words(tmp_path):
+    """A reader sees the alert list, the tile and the chart label with no raw rule keys or ISO ids."""
+    (tmp_path / "a").mkdir()
+    one = build(tmp_path / "a")
+    assert "<span>alert in 7 days</span>" in one and "alerts in 7 days" not in one
+    db = tmp_path / "d.db"
+    c = seed(db)
+    c.execute("insert into alerts (created, event_id, rule, value, threshold, n) values (?,?,?,?,?,?)",
+              ((NOW - timedelta(minutes=5)).isoformat(timespec="seconds"), "hour:2026-11-28T17:00:00+00:00",
+               "hour_count_high", 26, 21.5, 166))
+    c.commit()
+    site.build_site(db, tmp_path / "site", NOW)
+    html = (tmp_path / "site" / "index.html").read_text()
+    al = html.split('id="alerts"')[1].split("</section>")[0]
+    assert "<b>Large quake</b>" in al and "<b>Busy hour</b>" in al
+    assert "hour:2026" not in al and "the 2026-11-28 17:00 UTC hour" in al
+    assert 'data-rule="hour_count_high"' in al and 'data-rule="mag_above_p99"' in al  # kept for scripts
+    assert "<b>2</b><span>alerts in 7 days</span>" in html
+    # The rule label gets a surface-colored halo so a tall bar can't cut through its letters.
+    assert re.search(r"text\.thrl\{[^}]*paint-order:stroke", html)

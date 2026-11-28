@@ -26,6 +26,8 @@ W, H = 840, 280
 ML, MR, MT, MB = 40, 12, 14, 34
 CREDIT = "Data: U.S. Geological Survey"
 USGS_PREFIX = "https://earthquake.usgs.gov/"
+# What a reader sees for each rule key; the key itself stays on the row as data-rule.
+RULE_LABELS = {"mag_above_p99": "Large quake", "hour_count_high": "Busy hour"}
 
 CSS = """
 .viz-root{color-scheme:light;--surface-1:#fcfcfb;--text-primary:#0b0b0b;--text-secondary:#52514e;
@@ -50,7 +52,7 @@ svg text{fill:var(--text-secondary);font-size:11px}
 .nd{fill:var(--hair);fill-opacity:.35}
 .b{fill:var(--series-1)}.b.partial{fill-opacity:.45;stroke:var(--series-1);stroke-dasharray:3 2}
 .h{fill:transparent}.thr{stroke:var(--series-2);stroke-width:2;stroke-dasharray:6 4}
-svg text.thrl{fill:var(--series-2);font-weight:600}
+svg text.thrl{fill:var(--series-2);font-weight:600;paint-order:stroke;stroke:var(--surface-1);stroke-width:3px;stroke-linejoin:round}
 #tip{position:absolute;background:var(--text-primary);color:var(--surface-1);padding:3px 8px;border-radius:4px;
 font-size:12px;pointer-events:none}
 table{border-collapse:collapse;width:100%;font-size:.88rem}
@@ -163,6 +165,15 @@ def _link(text, url):
     return t
 
 
+def _alert_where(a):
+    """The event link, or for an hour alert the hour it judged, in words."""
+    if a["place"]:
+        return _link(a["place"], a["url"])
+    if a["event_id"].startswith("hour:"):
+        return f"the {fmt(_dt(a['event_id'][5:]))} hour"
+    return html.escape(a["event_id"])
+
+
 def _alert_text(a):
     if a["rule"] == "mag_above_p99":
         return (f"magnitude {a['value']:g} above the 99th percentile {a['threshold']:g} "
@@ -205,7 +216,7 @@ def build_site(db, out_dir, now):
                         (TOP_N,)).fetchall()
         best, ties = busiest(counts, seen)
         n_alerts = len(alerts)
-        stats = [(f"{n_events}", "events stored"), (f"{n_alerts}", "alerts in 7 days")]
+        stats = [(f"{n_events}", "events stored"), (f"{n_alerts}", "alert in 7 days" if n_alerts == 1 else "alerts in 7 days")]
         stats.append((fmt(_dt(last_ok)) if last_ok else "never",
                       f"last updated ({age_text(now - _dt(last_ok))})" if last_ok else "last updated"))
         if best is not None:
@@ -237,8 +248,8 @@ def build_site(db, out_dir, now):
         body.append('<section id="alerts"><h2>Alerts, last 7 days</h2>')
         if alerts:
             body.append("<ul>" + "".join(
-                f"<li><b>{e(a['rule'])}</b>: {e(_alert_text(a))}"
-                + (f" - {_link(a['place'], a['url'])}" if a["place"] else f" - {e(a['event_id'])}")
+                f"<li data-rule=\"{e(a['rule'])}\"><b>{e(RULE_LABELS.get(a['rule'], a['rule']))}</b>: "
+                f"{e(_alert_text(a))} - {_alert_where(a)}"
                 + f" <small>{fmt(_dt(a['created']))}</small></li>" for a in alerts) + "</ul>")
         else:
             body.append("<p>No alerts in the last 7 days.</p>")
