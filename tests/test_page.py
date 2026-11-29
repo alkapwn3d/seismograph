@@ -129,7 +129,8 @@ def test_focal_sentence_counts_and_names_the_largest(tmp_path):
 def test_status_line_words(tmp_path):
     ev = [event("a", NOW - timedelta(hours=2))]
     ok = page(mk(tmp_path, "a"), ev, [FRESH])
-    assert 'data-state="ok"' in ok and ">Running<" in ok and "1 run, all ok" in ok
+    assert 'data-state="ok"' in ok and ">Running<" in ok
+    assert re.search(r"1 run since <[^>]+>\w{3} \d+ \w{3}, \d\d:\d\d</\w+>, all ok", ok)
     old = page(mk(tmp_path, "o"), ev, [ok_run(NOW - timedelta(hours=30)), FRESH])
     assert "2 of 2 runs ok in the last 24 hours" in old or "1 of 1 runs ok in the last 24 hours" in old
     s = (NOW - timedelta(minutes=5)).isoformat(timespec="seconds")

@@ -262,7 +262,7 @@ def build_site(db, out_dir, now, repo=None):
     first_run = c.execute("select min(started) from runs").fetchone()[0]
     young = first_run is not None and now - _dt(first_run) < RUN_WINDOW
     n_all = c.execute("select count(*) n, sum(status='ok') ok from runs").fetchone()
-    runs_ok = (f'running since {tm(_dt(first_run), "dt")}: {n_all["n"]} run{"" if n_all["n"] == 1 else "s"}, '
+    runs_ok = (f'{n_all["n"]} run{"" if n_all["n"] == 1 else "s"} since {tm(_dt(first_run), "dt")}, '
                + ("all ok" if n_all["ok"] == n_all["n"] else f'{n_all["ok"] or 0} ok')
                if young else f'{r24["ok"] or 0} of {r24["n"]} runs ok in the last 24 hours')
     body.append(f'<div class="st" id="status" data-state="{state}">'
@@ -472,11 +472,11 @@ def _how(c, now, state):
 def _finish(body, now, out_dir, summary, repo_attr):
     body.append(f'<footer><p>{CREDIT} (<a href="{USGS_PREFIX}earthquakes/feed/">feeds</a>, '
                 f'<a href="{fetch.FEEDS["all_week"]}">the raw week feed</a>, public domain). '
-                f'{LAND_CREDIT if charts.land_path() else ""} Updated hourly. Page built {tm(now, "dt")}. '
+                f'{LAND_CREDIT + "." if charts.land_path() else ""} Updated hourly. Page built {tm(now, "dt")}. '
                 f'<a class="repo"{repo_attr}>Code and tests</a></p>'
                 f'<p class="byline">A portfolio project, built and run end to end by one developer.</p></footer>')
-    desc = ("An hourly pipeline that pulls the USGS earthquake feed, stores each quake once, flags unusual "
-            f"activity and rebuilds this page. Now: {summary}.")
+    desc = ("An hourly pipeline that pulls the USGS earthquake feed, stores each quake once, flags large "
+            f"quakes and busy hours and rebuilds this page. Now: {summary}.")
     page = ('<!doctype html><html lang="en"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width,initial-scale=1">'
             f"<title>{html.escape(TITLE)}</title>"
