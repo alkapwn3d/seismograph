@@ -1,22 +1,20 @@
-"""Largest-quakes controls: how many, sort by, a map that follows the list, zoom, hover popup.
+"""Quake list and map filters: world area, country, order; zoom; hover popup.
 
-One embedded JSON block (every stored quake, in a <template> so the page keeps its one script) feeds the list,
-the map dots and the popups; the script picks
-the list from it, so the list and the map's highlighted dots come from one function (pick, mirrored here by
-order for the page's no-script list and for tests). Country and world area come from geo.locate, once per quake.
-Without script the page keeps its static map and the top-5 list; the controls stay hidden.
+One embedded JSON block (every stored quake, in a <template> so the page keeps its one script) feeds the list, the
+map dots and the popups. The script builds the dropdown options from it (the areas and countries this week holds),
+and picks the list and the map's coloured dots from it; pick here mirrors the script's pick for the page's no-script
+list and for tests. Country and world area come from geo.locate, once per quake.
+Without script the page keeps its static map and the 5 newest quakes; the controls stay hidden.
 """
 import html
 import json
-from datetime import datetime, timezone
+from datetime import datetime
 
 from . import charts, geo
 
-COUNTS = (5, 10, 25, 50)  # the owner's choice of counts
-DEFAULT_N = COUNTS[0]  # today's list
-SORTS = (("mag", "Magnitude"), ("country", "Country"), ("day", "Day"), ("area", "World area"))
+ORDERS = (("newest", "Newest"), ("largest", "Largest"))  # the owner's two orders; Newest is the default
+NOSCRIPT_N = 5  # the owner's "static list of the 5 newest" for a page without script
 USGS_EVENT = "https://earthquake.usgs.gov/earthquakes/eventpage/"
-DAY = 86400
 
 
 def prepare(rows):
@@ -39,25 +37,14 @@ def _by_mag(r):
     return (-r["mag"], -r["t"], r["id"])
 
 
-def day_label(t):
-    d = datetime.fromtimestamp(t, timezone.utc)
-    return f"{d:%a} {d.day} {d:%b}"
+def _newest(r):
+    return (-r["t"], r["id"])
 
 
-def _group(r, sort):
-    return {"country": r["country"], "area": r["area"], "day": r["t"] // DAY}.get(sort, "")
-
-
-def order(rows, n, sort):
-    """The n largest by magnitude, ordered by sort, as (group heading, row) pairs: a pure function of the rows."""
-    top = sorted(rows, key=_by_mag)[:n]
-    if sort in ("country", "area"):
-        top.sort(key=lambda r: (_group(r, sort) == geo.UNKNOWN, _group(r, sort)) + _by_mag(r))
-        return [(_group(r, sort), r) for r in top]
-    if sort == "day":
-        top.sort(key=lambda r: (-_group(r, sort),) + _by_mag(r))
-        return [(day_label(r["t"]), r) for r in top]
-    return [("", r) for r in top]
+def pick(rows, area, country, order):
+    """The quakes in area and country ('' = all), in order ('largest', else newest): a pure function of the rows."""
+    keep = [r for r in rows if (not area or r["area"] == area) and (not country or r["country"] == country)]
+    return sorted(keep, key=_by_mag if order == "largest" else _newest)
 
 
 def item_html(i, r, tm, link):
@@ -70,15 +57,28 @@ def item_html(i, r, tm, link):
 
 
 def list_html(top, tm, link):
-    return ('<ul class="quakes" id="qlist">' + "".join(item_html(i, r, tm, link) for i, (_, r) in enumerate(top, 1))
-            + "</ul>")
+    """The no-script list: a count line the script fills, then the rows in a scroll box."""
+    return ('<p class="key" id="qcount" role="status" hidden></p><ul class="quakes scroll" id="qlist" tabindex="0" '
+            'aria-label="Quakes, scrolls">' + "".join(item_html(i, r, tm, link) for i, r in enumerate(top, 1)) + "</ul>")
+
+
+def _selects(ids, order):
+    out = ('<label>World area <select id="%s"></select></label><label>Country <select id="%s"></select></label>'
+           % ids)
+    if order:
+        out += ('<label>Order <select id="sel-order">'
+                + "".join(f'<option value="{k}">{v}</option>' for k, v in ORDERS) + "</select></label>")
+    return out
 
 
 def controls_html():
-    return ('<div class="ctl" id="ctl" hidden><label>How many <select id="sel-n">'
-            + "".join(f'<option value="{n}"{" selected" if n == DEFAULT_N else ""}>{n}</option>' for n in COUNTS)
-            + '</select></label><label>Sort by <select id="sel-sort">'
-            + "".join(f'<option value="{k}">{v}</option>' for k, v in SORTS) + "</select></label></div>")
+    """The list's own filters: World area, Country, Order. Hidden until the script runs."""
+    return '<div class="ctl" id="ctl" hidden>' + _selects(("sel-area", "sel-country"), True) + "</div>"
+
+
+def map_controls_html():
+    """The map's own filters, apart from the list's."""
+    return '<div class="ctl" id="mctl" hidden>' + _selects(("msel-area", "msel-country"), False) + "</div>"
 
 
 def data_block(rows):
@@ -107,6 +107,7 @@ def map_box(svg):
             '<p class="key" id="mapnote" hidden></p>')
 
 
+# scroll box height: 8 rows of about 3.8rem each (60 px) (measured in chromium on a laptop width)
 CSS = """
 @media (max-width:500px){.mapbtns{top:.4rem;right:.3rem;gap:.15rem}.mapbtns button{font-size:.7rem;min-height:1.5rem;min-width:1.5rem;padding:0 .3rem}}
 .map.js .dots,.map.js .dot,.map.js .mlabel{display:none}
@@ -114,18 +115,17 @@ CSS = """
 .mapbox{position:relative}
 .faint{fill:none;stroke:var(--text-secondary);stroke-opacity:.35;stroke-linecap:round}
 .hot{fill:var(--series-1);fill-opacity:.85;stroke:var(--surface-1);stroke-width:1;vector-effect:non-scaling-stroke}
-.map text.hnum{fill:var(--text-primary);paint-order:stroke;stroke:var(--surface-1);stroke-width:3px;stroke-linejoin:round;font-weight:600;pointer-events:none}
 .ring{fill:none;stroke:var(--text-primary);stroke-width:1.5;vector-effect:non-scaling-stroke;pointer-events:none}
 .mapbtns{position:absolute;top:1rem;right:.5rem;display:flex;gap:.25rem}
 .mapbtns button,.ctl select{font:inherit;font-size:.85rem;color:var(--text-primary);background:var(--surface-1);border:1px solid var(--axis);border-radius:.25rem;min-height:2rem;min-width:2rem;padding:0 .5rem;cursor:pointer}
-.ctl{display:flex;flex-wrap:wrap;gap:.5rem 1.25rem;margin:.5rem 0}.ctl label{font-size:.85rem;color:var(--text-secondary)}.ctl select{margin-left:.35rem}
+.ctl[hidden]{display:none}.ctl{display:flex;flex-wrap:wrap;gap:.5rem 1.25rem;margin:.5rem 0}.ctl label{font-size:.85rem;color:var(--text-secondary)}.ctl select{margin-left:.35rem;max-width:100%}
 .tip{position:absolute;z-index:2;max-width:17rem;background:var(--surface-1);border:1px solid var(--axis);border-radius:.25rem;padding:.45rem .65rem;font-size:.8rem;line-height:1.35;box-shadow:0 2px 10px rgba(0,0,0,.3)}
 .tip b{display:block;font-size:.9rem}.tip div{color:var(--text-secondary)}
-.quakes .grp{padding:.9rem 0 .25rem;font-size:.8rem;font-weight:600;color:var(--text-secondary);border-bottom-color:var(--axis)}
+.quakes.scroll{max-height:30.5rem;overflow-y:auto;border-top:1px solid var(--hair)}.quakes.scroll li{content-visibility:auto;contain-intrinsic-size:auto 3.8rem}
 .quakes .no{display:inline-block;min-width:1.6rem;font-weight:400;color:var(--text-secondary)}
 """
 
-JS = r"""/* largest-quakes controls */
+JS = r"""/* quake list and map filters */
 (function(){
 var DAY=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'],MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 function cmp(a,b){return a<b?-1:a>b?1:0}
@@ -134,16 +134,17 @@ function dayLabel(t){var d=new Date(t*1000);return DAY[d.getUTCDay()]+' '+d.getU
 function clock(t){var d=new Date(t*1000);return dayLabel(t)+', '+two(d.getUTCHours())+':'+two(d.getUTCMinutes())}
 function stamp(t){var d=new Date(t*1000);return d.getUTCFullYear()+'-'+two(d.getUTCMonth()+1)+'-'+two(d.getUTCDate())+' '+two(d.getUTCHours())+':'+two(d.getUTCMinutes())+' UTC'}
 function byMag(a,b){return b[3]-a[3]||b[4]-a[4]||cmp(a[0],b[0])}
-/* The n largest by magnitude, ordered by sort, as {row, group} pairs; mirrors explore.order in Python. */
-function pick(q,c,n,sort){
-var top=q.slice().sort(byMag).slice(0,n),text=sort==='country'||sort==='area';
-function g(r){return sort==='country'?c[r[7]][0]:sort==='area'?c[r[7]][1]:sort==='day'?Math.floor(r[4]/86400):''}
-top.sort(function(a,b){var x=g(a),y=g(b);
-if(sort==='day'&&x!==y)return y-x;
-if(text&&x!==y){var ux=x==='Unknown',uy=y==='Unknown';if(ux!==uy)return ux?1:-1;return cmp(x,y)}
-return byMag(a,b)});
-return top.map(function(r){return{row:r,group:sort==='day'?dayLabel(r[4]):text?g(r):''}})}
-if(typeof document==='undefined'){globalThis.SEISMO={pick:pick};return}
+function byNew(a,b){return b[4]-a[4]||cmp(a[0],b[0])}
+/* Names sorted, Unknown last. c holds [country, area] pairs, one per pair present this week. */
+function names(list){var u=list.indexOf('Unknown')>=0;return list.filter(function(x){return x!=='Unknown'}).sort(cmp).concat(u?['Unknown']:[])}
+function uniq(list){return list.filter(function(x,i){return list.indexOf(x)===i})}
+function areas(c){return names(uniq(c.map(function(p){return p[1]})))}
+function countries(c,area){return names(uniq(c.filter(function(p){return !area||p[1]===area}).map(function(p){return p[0]})))}
+/* The rows in area and country ('' = all), in order; mirrors explore.pick in Python. */
+function pick(q,c,area,country,order){
+return q.filter(function(r){var p=c[r[7]];return(!area||p[1]===area)&&(!country||p[0]===country)}).sort(order==='largest'?byMag:byNew)}
+function countText(n){return n===0?'No quakes match these filters.':n===1?'1 quake matches':n.toLocaleString()+' quakes match'}
+if(typeof document==='undefined'){globalThis.SEISMO={pick:pick,areas:areas,countries:countries,countText:countText};return}
 var $=function(i){return document.getElementById(i)},node=$('qdata'),svg=$('map');
 if(!node||!svg||!svg.setPointerCapture)return;
 var D=JSON.parse(node.content.textContent),Q=D.q,C=D.c,MW=D.map[0],MH=D.map[1],D0=D.map[2],NS='http://www.w3.org/2000/svg';
@@ -151,17 +152,18 @@ var D=JSON.parse(node.content.textContent),Q=D.q,C=D.c,MW=D.map[0],MH=D.map[1],D
 var HIT=12;
 /* taste: deepest zoom, 32 x shows about 11 degrees across, a region the size of Japan. */
 var MAXZ=32;
-var selN=$('sel-n'),selS=$('sel-sort'),ul=$('qlist'),tip=$('tip'),box=$('mapbox'),note=$('mapnote');
-var COUNTS=[].map.call(selN.options,function(o){return+o.value}),SORTS=[].map.call(selS.options,function(o){return o.value});
+var selA=$('sel-area'),selC=$('sel-country'),selO=$('sel-order'),mA=$('msel-area'),mC=$('msel-country');
+var ul=$('qlist'),qcount=$('qcount'),tip=$('tip'),box=$('mapbox'),note=$('mapnote');
+var ORDERS=[].map.call(selO.options,function(o){return o.value}),AREAS=areas(C);
 var PX=[],PY=[],i;
 for(i=0;i<Q.length;i++){var r=Q[i];PX.push(r[1]===null||r[2]===null?NaN:(r[1]+180)/360*MW);PY.push(r[2]===null?NaN:(90-r[2])/180*MH)}
 var idx={};for(i=0;i<Q.length;i++)idx[Q[i][0]]=i;
-var vb={x:0,y:0,w:MW,h:MH},items=[],listed={},pinned=-1;
+var vb={x:0,y:0,w:MW,h:MH},items=[],listed={},pinned=-1,S={};
 svg.setAttribute('class',svg.getAttribute('class')+' js');
 function mk(tag,attrs){var e=document.createElementNS(NS,tag);for(var k in attrs)e.setAttribute(k,attrs[k]);return e}
 var layer=$('layer'),gF=mk('g',{}),gH=mk('g',{}),ring=mk('circle',{'class':'ring',r:0});
 layer.appendChild(gF);layer.appendChild(gH);layer.appendChild(ring);
-/* Map units per screen pixel: dots and labels keep one size on screen at any zoom and any rendered width. */
+/* Map units per screen pixel: dots keep one size on screen at any zoom and any rendered width. */
 function unit(){return vb.w/(svg.getBoundingClientRect().width||MW)}
 function dotD(m){return D0*Math.sqrt(1+Math.max(0,Math.min(Math.floor(m),8)))}
 function drawFaint(){
@@ -173,15 +175,9 @@ for(b=8;b>=0;b--)if(bins[b]){var p=mk('path',{'class':'faint',d:bins[b]});p.data
 styleFaint()}
 function styleFaint(){var u=unit(),ps=gF.childNodes;for(var j=0;j<ps.length;j++)ps[j].setAttribute('stroke-width',(dotD(+ps[j].dataset.b)*u).toFixed(2))}
 function drawHot(){
-var u=unit(),spots={},order=[];gH.textContent='';
-items.forEach(function(it,k){var j=idx[it.row[0]];if(isNaN(PX[j]))return;var rr=dotD(it.row[3])/2*u+u;
-var c=mk('circle',{'class':'hot',cx:PX[j].toFixed(1),cy:PY[j].toFixed(1),r:rr.toFixed(2)});c.dataset.id=it.row[0];gH.appendChild(c);
-var key=PX[j].toFixed(1)+' '+PY[j].toFixed(1);if(!spots[key]){spots[key]={j:j,rr:rr,n:[]};order.push(key)}
-spots[key].n.push(k+1);if(rr>spots[key].rr)spots[key].rr=rr});
-/* One label per spot: the numbers of every listed quake there, on the left of the dot in the right 5% of the view. */
-order.forEach(function(key){var s=spots[key],j=s.j,left=(PX[j]-vb.x)>vb.w*.95;
-var t=mk('text',{'class':'hnum',x:(PX[j]+(left?-1:1)*(s.rr+u)).toFixed(1),y:(PY[j]-s.rr).toFixed(1)});
-if(left)t.setAttribute('text-anchor','end');t.style.fontSize=(12*u)+'px';t.textContent=s.n.join(',');gH.appendChild(t)})}
+var u=unit();gH.textContent='';
+items.forEach(function(row){var j=idx[row[0]];if(isNaN(PX[j]))return;var rr=dotD(row[3])/2*u+u;
+var c=mk('circle',{'class':'hot',cx:PX[j].toFixed(1),cy:PY[j].toFixed(1),r:rr.toFixed(2)});c.dataset.id=row[0];gH.appendChild(c)})}
 function setVB(){svg.style.touchAction=vb.w<MW?'none':'pan-y';svg.setAttribute('viewBox',vb.x.toFixed(2)+' '+vb.y.toFixed(2)+' '+vb.w.toFixed(2)+' '+vb.h.toFixed(2));styleFaint();drawHot();
 if(pinned>=0)show(pinned,true);else hideTip()}
 function clampVB(){vb.x=Math.max(0,Math.min(MW-vb.w,vb.x));vb.y=Math.max(0,Math.min(MH-vb.h,vb.y))}
@@ -222,28 +218,34 @@ svg.addEventListener('wheel',function(e){e.preventDefault();zoomAt(Math.exp(-e.d
 function zoomBtn(f){var r=svg.getBoundingClientRect();zoomAt(f,r.left+r.width/2,r.top+r.height/2)}
 $('zin').addEventListener('click',function(){zoomBtn(2)});$('zout').addEventListener('click',function(){zoomBtn(.5)});
 $('zreset').addEventListener('click',function(){vb={x:0,y:0,w:MW,h:MH};setVB()});
-function itemEl(it,k){var r=it.row,li=document.createElement('li');li.dataset.id=r[0];
-var pl=add(li,'div','');pl.className='pl';add(pl,'span',k+1).className='no';
-var a=document.createElement('a');a.href=D.u+encodeURIComponent(r[0]);a.textContent=r[6]||'unknown place';pl.appendChild(a);
-var m=add(li,'div','');m.className='meta';add(add(m,'span',''),'b','M\u00a0'+r[3]);
-var t=add(m,'span','');var tm=add(t,'time',clock(r[4]));tm.setAttribute('datetime',new Date(r[4]*1000).toISOString());tm.title=stamp(r[4]);
-var mins=Math.max(0,Math.floor((Date.now()-r[4]*1000)/6e4)),h=Math.floor(mins/60);
-add(m,'span',mins<1?'just now':mins<60?mins+' min ago':h<48?h+' h ago':Math.floor(h/24)+' d ago');
-add(m,'span',C[r[7]][0]===C[r[7]][1]?C[r[7]][0]:C[r[7]][0]+', '+C[r[7]][1]);return li}
-function render(){var n=+selN.value,sort=selS.value;items=pick(Q,C,n,sort);listed={};
-items.forEach(function(it){listed[idx[it.row[0]]]=true});
-var frag=document.createDocumentFragment(),last=null;
-items.forEach(function(it,k){if(it.group!==''&&it.group!==last){var g=add(frag,'li',it.group);g.className='grp';last=it.group}frag.appendChild(itemEl(it,k))});
-ul.textContent='';ul.appendChild(frag);
+function esc(t){return String(t).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;')}
+/* One row as markup, the same row explore.item_html writes; one innerHTML write beats ~12 DOM calls a row on a full week. */
+function itemHtml(r,k){var ago=Math.max(0,Math.floor((Date.now()-r[4]*1000)/6e4)),h=Math.floor(ago/60),p=C[r[7]],iso=new Date(r[4]*1000).toISOString();
+return '<li data-id="'+esc(r[0])+'"><div class="pl"><span class="no">'+(k+1)+'</span><a href="'+esc(D.u+encodeURIComponent(r[0]))+'">'+esc(r[6]||'unknown place')+'</a></div><div class="meta"><span><b>M '+r[3]+'</b></span><span><time datetime="'+iso+'" title="'+stamp(r[4])+'">'+clock(r[4])+'</time></span><span>'+(ago<1?'just now':ago<60?ago+' min ago':h<48?h+' h ago':Math.floor(h/24)+' d ago')+'</span><span>'+esc(p[0]===p[1]?p[0]:p[0]+', '+p[1])+'</span></div></li>'}
+function renderList(){var rows=pick(Q,C,S.area,S.country,S.order);
+ul.innerHTML=rows.map(itemHtml).join('');ul.scrollTop=0;
+qcount.hidden=false;qcount.textContent=countText(rows.length)}
+function renderMap(){items=pick(Q,C,S.marea,S.mcountry,'newest');listed={};
+items.forEach(function(r){listed[idx[r[0]]]=true});
 drawFaint();drawHot();pinned=-1;hideTip();
-note.hidden=false;note.textContent='';
-note.appendChild(document.createTextNode('In colour and numbered: the '+items.length+' largest quakes of the week, as in the list below. Grey: the other '+(Q.length-items.length).toLocaleString()+'. '));
-var a=document.createElement('a');a.href='#top5';a.textContent='Change the list';note.appendChild(a)}
-function readHash(){var o={};location.hash.slice(1).split('&').forEach(function(p){var kv=p.split('=');o[kv[0]]=kv[1]});return o}
-function fromHash(){var o=readHash(),n=parseInt(o.n,10);if(COUNTS.indexOf(n)>=0)selN.value=n;if(SORTS.indexOf(o.sort)>=0)selS.value=o.sort}
-function changed(){history.replaceState(null,'','#n='+selN.value+'&sort='+selS.value);render()}
-selN.addEventListener('change',changed);selS.addEventListener('change',changed);
+note.hidden=false;note.textContent=items.length===0?'No quakes match the map filters.':'In colour: the '+items.length.toLocaleString()+' quakes that match the map filters. Grey: the other '+(Q.length-items.length).toLocaleString()+'.'}
+function opt(v,t){var o=document.createElement('option');o.value=v;o.textContent=t;return o}
+function fill(sel,vals,cur){sel.textContent='';sel.appendChild(opt('','All'));vals.forEach(function(v){sel.appendChild(opt(v,v))});sel.value=cur}
+/* An unknown value falls back to All (Newest for the order); a country outside its area falls back to All. */
+function norm(o){var s={};
+s.area=AREAS.indexOf(o.area)>=0?o.area:'';s.country=countries(C,s.area).indexOf(o.country)>=0?o.country:'';
+s.order=ORDERS.indexOf(o.order)>=0?o.order:ORDERS[0];
+s.marea=AREAS.indexOf(o.marea)>=0?o.marea:'';s.mcountry=countries(C,s.marea).indexOf(o.mcountry)>=0?o.mcountry:'';return s}
+function setMenus(){fill(selA,AREAS,S.area);fill(selC,countries(C,S.area),S.country);selO.value=S.order;
+fill(mA,AREAS,S.marea);fill(mC,countries(C,S.marea),S.mcountry)}
+function readHash(){var o={};location.hash.slice(1).split('&').forEach(function(p){var k=p.indexOf('=');if(k<1)return;
+try{o[p.slice(0,k)]=decodeURIComponent(p.slice(k+1))}catch(e){}});return o}
+function writeHash(){history.replaceState(null,'','#'+['area','country','order','marea','mcountry'].map(function(k){return k+'='+encodeURIComponent(S[k])}).join('&'))}
+function fromHash(){S=norm(readHash());setMenus();renderList();renderMap()}
+function fromMenus(){S=norm({area:selA.value,country:selC.value,order:selO.value,marea:mA.value,mcountry:mC.value});setMenus();writeHash()}
+[selA,selC,selO].forEach(function(e){e.addEventListener('change',function(){fromMenus();renderList()})});
+[mA,mC].forEach(function(e){e.addEventListener('change',function(){fromMenus();renderMap()})});
 window.addEventListener('resize',function(){styleFaint();drawHot()});
-window.addEventListener('hashchange',function(){fromHash();render()});
-$('ctl').hidden=false;$('mapbtns').hidden=false;fromHash();render();setVB();
+window.addEventListener('hashchange',fromHash);
+$('ctl').hidden=false;$('mctl').hidden=false;$('mapbtns').hidden=false;fromHash();setVB();
 })();"""

@@ -15,8 +15,6 @@ from . import charts, detect, explore, fetch, judge, store
 SCHEDULE_INTERVAL, STALE_AFTER = judge.SCHEDULE_INTERVAL, judge.STALE_AFTER  # one source: judge.py
 # Basis: the "N of N runs ok" window is one day of hourly runs.
 RUN_WINDOW = timedelta(hours=24)
-# The list shows 5, 10, 25 or 50 quakes (the owner's choice of counts); 5 until a reader picks, as the list always was.
-TOP_N = explore.DEFAULT_N
 # taste: six alert rows fit beside the chart; the rest sit behind a details block.
 ALERTS_SHOWN = 6
 # Basis: a scheduled run is up to one interval plus its start delay after the event; only a find later than
@@ -300,7 +298,8 @@ def build_site(db, out_dir, now, repo=None):
     counts, start = hourly_series(c, now)
     quakes = explore.prepare(c.execute("select id, lon, lat, mag, place, time, depth_km, url from events "
                                      "where mag is not null"))
-    top = [r for _, r in explore.order(quakes, TOP_N, "mag")]
+    newest = explore.pick(quakes, "", "", "newest")[:explore.NOSCRIPT_N]  # the page without script lists these
+    top = explore.pick(quakes, "", "", "largest")[:explore.NOSCRIPT_N]  # the static map names these
     alerts = _alert_rows(c, cut)
     active = [a for a in alerts if a[3]["withdrawn"] is None]  # a withdrawn alert counts nowhere
     n_mag = sum(1 for a in active if a[2] == judge.MAG_RULE)
@@ -315,6 +314,7 @@ def build_site(db, out_dir, now, repo=None):
 
     # map
     body.append("<h2>Where they happened</h2>")
+    body.append(explore.map_controls_html())
     body.append(explore.map_box(charts.world_map(
         quakes, top, lambda ev: e(f"M\u00a0{ev['mag']:g}, {ev['place'] or 'unknown place'}, {fmt(_dt(ev['time']))}"))))
     body.append(f'<p class="key"><span class="wrap">{charts.size_legend()} each dot is one quake, sized by magnitude; '
@@ -399,8 +399,8 @@ def build_site(db, out_dir, now, repo=None):
                     f"{rows}</table></details>")
 
     # largest quakes: the list, its controls and the one data block the script reads
-    body.append('<section id="top5"><h2>Largest quakes</h2>' + explore.controls_html()
-                + explore.list_html([("", r) for r in top], tm, _link) + "</section>"
+    body.append('<section id="top5"><h2>Latest quakes</h2>' + explore.controls_html()
+                + explore.list_html(newest, tm, _link) + "</section>"
                 + explore.data_block(quakes))
 
     body.append(_how(c, now, state))
