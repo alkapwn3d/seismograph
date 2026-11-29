@@ -133,7 +133,7 @@ def main(argv=None, session=None, sleep=time.sleep):
         if now.tzinfo is None:
             p.error("--now needs a time zone, e.g. 2026-11-28T18:30:00+00:00")
         path = site.build_site(a.db, a.out, now, repo=a.repo)
-        log("site_built", path=str(path), bytes=path.stat().st_size)
+        log("site_built", path=str(path), bytes=path.stat().st_size, unknown_places=site.unknown_places(a.db))
         return 0
     return run_once(a.db, a.feed, session or fetch.make_session(), sleep, a.prune)
 

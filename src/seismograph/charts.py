@@ -5,6 +5,7 @@ page color so they stand off the line, a hairline grid, the area fill a light wa
 reading, and text in the text colors (never the series color) for contrast.
 Hours no run saw are shaded as "no data", never drawn as 0.
 """
+import html
 import math
 from datetime import datetime, timedelta
 
@@ -61,7 +62,7 @@ def short_place(place):
 def world_map(events, labelled, title_fn):
     """events: dicts with lon, lat, mag, place. labelled: the events to name (the largest few).
     title_fn(event) -> hover text, used above HOVER_MIN_MAG. Returns an <svg> string."""
-    out = [f'<svg class="map" viewBox="0 0 {MAP_W} {MAP_H}" role="img" '
+    out = [f'<svg class="map" id="map" viewBox="0 0 {MAP_W} {MAP_H}" role="img" '
            f'aria-label="World map of the week\'s earthquakes, dot size by magnitude">']
     g = []
     for lon in range(-180, 181, GRATICULE_DEG):
@@ -116,8 +117,8 @@ def world_map(events, labelled, title_fn):
                 break
         cx, cy, a = pick
         placed.append((cx, cy - h, w, h))
-        out.append(f'<text class="mlabel" x="{cx:.1f}" y="{cy:.1f}">{text}</text>')
-    out.append("</svg>")
+        out.append(f'<text class="mlabel" x="{cx:.1f}" y="{cy:.1f}">{html.escape(text)}</text>')
+    out.append('<g id="layer"></g></svg>')  # the page script draws the highlighted and faint dots here
     return "".join(out)
 
 
