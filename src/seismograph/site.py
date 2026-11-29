@@ -415,7 +415,8 @@ def _how(c, now, state):
         nh = c.execute("select count(*) from hours where judged=?", (stamp,)).fetchone()[0]
         retries = "retries used: not recorded" if last["attempts"] is None else \
             f"{_plural(last['attempts'] - 1, 'retry')} used".replace("retrys", "retries")
-        parts.append('<p class="dim">The last run, step by step.</p><ol class="steps">'
+        label = "The last ok run, step by step." if state == "failed" else "The last run, step by step."
+        parts.append(f'<p class="dim">{label}</p><ol class="steps">'
                      f'<li><b>Fetch</b><span>{_count(last["fetched"], "quake", "quakes")}</span><span>{retries}</span></li>'
                      f'<li><b>Store</b><span>{_count(last["new"], "new quake", "new quakes")}</span><span>{_count(last["updated"], "quake updated", "quakes updated")}</span></li>'
                      f'<li><b>Detect</b><span>{_count(ne, "quake judged", "quakes judged")}</span>'

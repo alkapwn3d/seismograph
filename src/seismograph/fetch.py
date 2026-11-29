@@ -86,6 +86,6 @@ def fetch_feed(url, session=None, sleep=time.sleep, rng=random.random, log=lambd
             break
         if delay is None:
             delay = BACKOFF_BASE_SECONDS * 2 ** attempt * (0.5 + rng())
-        log("fetch_retry", attempt=attempt + 1, reason=last, sleep_s=delay)
+        log("fetch_retry", attempt=attempt + 1, reason=last, sleep_s=round(delay, 2))
         sleep(delay)
     raise FetchError(f"gave up after {MAX_RETRIES + 1} attempts: {last}")

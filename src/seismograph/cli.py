@@ -48,7 +48,7 @@ def run_once(db, feed, session, sleep, prune=False, now=None):
         hook = alert.webhook_url()
         if hook:
             try:
-                session.post(hook, json={"text": f"seismograph: run failed at {started.isoformat(timespec='seconds')}: {e}"},
+                session.post(hook, json={"text": alert.failed_message(started, e)},
                              timeout=alert.WEBHOOK_TIMEOUT_SECONDS)
             except Exception as pe:  # the message can carry the URL path, which is the secret: log the type only
                 log("alert_failed", error=type(pe).__name__)
