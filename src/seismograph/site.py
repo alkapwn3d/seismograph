@@ -32,12 +32,12 @@ TITLE = "Seismograph: an hourly earthquake data pipeline"
 # Two weights only, 400 and 600. Colors: neutrals, blue for quakes, orange for the alert line, and the
 # fixed status colors for the status mark. Link blue is a darker step so text passes 4.5:1.
 CSS = """
-.viz-root{color-scheme:light;--surface-1:#fcfcfb;--text-primary:#0b0b0b;--text-secondary:#52514e;
+:root{color-scheme:light;--surface-1:#fcfcfb;--text-primary:#0b0b0b;--text-secondary:#52514e;
 --series-1:#2a78d6;--series-2:#eb6834;--hair:#e1e0d9;--axis:#c3c2b7;--link:#1c5cab}
-@media (prefers-color-scheme:dark){:root:where(:not([data-theme="light"])) .viz-root{color-scheme:dark;
+@media (prefers-color-scheme:dark){:root:where(:not([data-theme="light"])){color-scheme:dark;
 --surface-1:#1a1a19;--text-primary:#f0efec;--text-secondary:#c3c2b7;--series-1:#3987e5;--series-2:#d95926;
 --hair:#2c2c2a;--axis:#383835;--link:#6da7ec}}
-:root[data-theme="dark"] .viz-root{color-scheme:dark;--surface-1:#1a1a19;--text-primary:#f0efec;
+:root[data-theme="dark"]{color-scheme:dark;--surface-1:#1a1a19;--text-primary:#f0efec;
 --text-secondary:#c3c2b7;--series-1:#3987e5;--series-2:#d95926;--hair:#2c2c2a;--axis:#383835;--link:#6da7ec}
 body{margin:0;background:var(--surface-1)}
 .viz-root{background:var(--surface-1);color:var(--text-primary);font:400 1rem/1.4 system-ui,-apple-system,"Segoe UI",sans-serif;

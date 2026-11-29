@@ -351,3 +351,13 @@ def test_phone_chart_title_states_the_finding_and_hour_counts_name_their_scope(t
     assert "Quakes per day, last 7 days" not in html
     h3 = re.findall(r'<h3 class="h[hd]">(.*?)</h3>', html)
     assert len(h3) in (0, 2) and (not h3 or h3[0] == h3[1])
+
+
+def test_color_variables_reach_the_page_background(tmp_path):
+    # Dark mode once showed white side margins: the variables sat on .viz-root, so body's var(--surface-1) was empty.
+    html = page(mk(tmp_path, "a"), [event("a", NOW - timedelta(hours=2))], [FRESH])
+    css = re.search(r"<style>(.*?)</style>", html, re.S).group(1)
+    sels = [s.strip() for s in re.findall(r"([^{}]+)\{[^{}]*--surface-1:", css)]
+    assert len(sels) == 3, sels  # light, dark by system setting, dark by data-theme
+    assert all(s.startswith(":root") and ".viz-root" not in s for s in sels), sels
+    assert re.search(r"body\{[^}]*background:var\(--surface-1\)", css)
