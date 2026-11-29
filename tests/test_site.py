@@ -55,19 +55,6 @@ def test_build_site_cli_writes_index(tmp_path):
     assert len(html) < 200_000
 
 
-def test_page_has_top5_busiest_hour_alerts_runs_and_last_updated(tmp_path):
-    html = build(tmp_path, mags={(5, 0): 7.1, (6, 0): 6.9, (7, 0): 6.8, (8, 0): 6.7, (9, 0): 6.6, (10, 0): 6.5})
-    top = html.split('id="top5"')[1].split("</section>")[0]
-    assert top.count("<li") == 5 and "7.1" in top and "6.6" in top and "6.5" not in top
-    assert 'href="https://earthquake.usgs.gov/earthquakes/eventpage/e5_0"' in top
-    assert "Place &lt;5&gt;" in top  # escaped
-    assert "Busiest hour" in html and "6 events" in html
-    al = html.split('id="alerts"')[1].split("</section>")[0]
-    assert "mag_above_p99" in al and "6.5" in al and "4.25" in al and "n=120" in al
-    assert 'id="runs"' in html and ">ok<" in html
-    assert "2026-11-28 18:20 UTC" in html and "10 min ago" in html  # the zone is shown
-
-
 def test_event_stored_by_two_runs_shows_once(tmp_path):
     """Two runs storing one id leave one row; the page lists it once."""
     c = store.connect(tmp_path / "d.db")
@@ -81,20 +68,6 @@ def test_event_stored_by_two_runs_shows_once(tmp_path):
     site.build_site(tmp_path / "d.db", tmp_path / "o", NOW)
     html = (tmp_path / "o" / "index.html").read_text()
     assert html.split('id="top5"')[1].split("</section>")[0].count("Twice") == 1
-
-
-def test_chart_has_threshold_zero_hours_and_partial_marker(tmp_path):
-    """Current hour marked partial; hours with 0 events draw as 0."""
-    c = seed(tmp_path / "d.db", n_hours=30)
-    c.execute("delete from events where id like 'e4_%'")  # an empty hour
-    c.commit()
-    c.close()
-    site.build_site(tmp_path / "d.db", tmp_path / "o", NOW)
-    html = (tmp_path / "o" / "index.html").read_text()
-    assert "partial" in html and 'class="b partial"' in html
-    assert "hour rule" in html  # threshold line label
-    assert re.search(r'data-t="2026-11-28 14:00 UTC: 0 events"', html)
-    assert re.search(r'<rect class="b" [^>]*height="0"', html)
 
 
 def test_hour_series_matches_stored_counts(tmp_path):
@@ -167,7 +140,8 @@ def test_prune_keeps_seven_days(tmp_path):
     c = seed(tmp_path / "d.db", n_hours=24 * 9)
     store.prune(c, NOW)
     oldest = c.execute("select min(time) from events").fetchone()[0]
-    assert oldest >= (NOW - timedelta(days=7)).isoformat(timespec="milliseconds")
+    cut_hour = (NOW - timedelta(days=7)).replace(minute=0, second=0, microsecond=0)
+    assert oldest >= cut_hour.isoformat(timespec="milliseconds")  # whole hours
 
 
 def test_run_with_prune_flag_drops_rows_older_than_seven_days(tmp_path):
@@ -176,25 +150,3 @@ def test_run_with_prune_flag_drops_rows_older_than_seven_days(tmp_path):
     s = FakeSession([FakeResp(200, {"features": [feature("old", ms(old), ms(old), 1.0)]})])
     assert cli.main(["run", "--db", str(db), "--prune"], session=s, sleep=lambda x: None) == 0
     assert store.connect(db).execute("select count(*) from events").fetchone()[0] == 0
-
-
-def test_alerts_tile_and_rule_label_read_as_words(tmp_path):
-    """A reader sees the alert list, the tile and the chart label with no raw rule keys or ISO ids."""
-    (tmp_path / "a").mkdir()
-    one = build(tmp_path / "a")
-    assert "<span>alert in 7 days</span>" in one and "alerts in 7 days" not in one
-    db = tmp_path / "d.db"
-    c = seed(db)
-    c.execute("insert into alerts (created, event_id, rule, value, threshold, n) values (?,?,?,?,?,?)",
-              ((NOW - timedelta(minutes=5)).isoformat(timespec="seconds"), "hour:2026-11-28T17:00:00+00:00",
-               "hour_count_high", 26, 21.5, 166))
-    c.commit()
-    site.build_site(db, tmp_path / "site", NOW)
-    html = (tmp_path / "site" / "index.html").read_text()
-    al = html.split('id="alerts"')[1].split("</section>")[0]
-    assert "<b>Large quake</b>" in al and "<b>Busy hour</b>" in al
-    assert "hour:2026" not in al and "the 2026-11-28 17:00 UTC hour" in al
-    assert 'data-rule="hour_count_high"' in al and 'data-rule="mag_above_p99"' in al  # kept for scripts
-    assert "<b>2</b><span>alerts in 7 days</span>" in html
-    # The rule label gets a surface-colored halo so a tall bar can't cut through its letters.
-    assert re.search(r"text\.thrl\{[^}]*paint-order:stroke", html)

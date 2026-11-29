@@ -59,11 +59,14 @@ def _retry_after(resp):
         return None
 
 
-def fetch_feed(url, session=None, sleep=time.sleep, rng=random.random, log=lambda *a, **k: None):
+def fetch_feed(url, session=None, sleep=time.sleep, rng=random.random, log=lambda *a, **k: None, stats=None):
+    """Return the parsed events. `stats`, a dict, gets 'attempts': requests made (1 = no retry)."""
     session = session or make_session()
+    stats = stats if stats is not None else {}
     last = None
     for attempt in range(MAX_RETRIES + 1):
         delay = None
+        stats["attempts"] = attempt + 1
         try:
             resp = session.get(url, timeout=TIMEOUT_SECONDS)
         except requests.RequestException as e:

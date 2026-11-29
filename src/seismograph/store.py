@@ -4,17 +4,23 @@ from datetime import datetime, timedelta
 
 SCHEMA = """
 create table if not exists events (id text primary key, time text, updated text, mag real,
-  place text, lon real, lat real, depth_km real, url text);
+  place text, lon real, lat real, depth_km real, url text,
+  judged text, judged_mag real, judged_thr real, judged_n integer);
 create table if not exists runs (id integer primary key, started text, finished text, status text,
   fetched integer, new integer, updated integer, alerts integer, error text,
-  covers_from text, hour text, hour_fence real, hour_n integer);
+  covers_from text, hour text, hour_fence real, hour_n integer, attempts integer);
 create table if not exists alerts (id integer primary key, created text, event_id text, rule text,
-  value real, threshold real, n integer, unique (event_id, rule));
+  value real, threshold real, n integer, source text, withdrawn text, withdrawn_value real,
+  unique (event_id, rule));
+create table if not exists hours (hour text primary key, count integer, fence real, n integer, judged text);
 """
 # Basis: the feed publishes a 7-day file (all_week); keeping what it can restore keeps cold start and warm state alike.
 HISTORY_DAYS = 7
 # Columns added after the first release; connect() adds them to an older state file.
-RUN_COLS_ADDED = (("covers_from", "text"), ("hour", "text"), ("hour_fence", "real"), ("hour_n", "integer"))
+RUN_COLS_ADDED = (("covers_from", "text"), ("hour", "text"), ("hour_fence", "real"), ("hour_n", "integer"),
+                  ("attempts", "integer"))
+ALERT_COLS_ADDED = (("source", "text"), ("withdrawn", "text"), ("withdrawn_value", "real"))
+EVENT_COLS_ADDED = (("judged", "text"), ("judged_mag", "real"), ("judged_thr", "real"), ("judged_n", "integer"))
 COLS = ("id", "time", "updated", "mag", "place", "lon", "lat", "depth_km", "url")
 
 
@@ -22,10 +28,11 @@ def connect(path):
     c = sqlite3.connect(str(path))
     c.row_factory = sqlite3.Row
     c.executescript(SCHEMA)
-    have = {r[1] for r in c.execute("pragma table_info(runs)")}
-    for name, kind in RUN_COLS_ADDED:
-        if name not in have:
-            c.execute(f"alter table runs add column {name} {kind}")
+    for table, added in (("runs", RUN_COLS_ADDED), ("events", EVENT_COLS_ADDED), ("alerts", ALERT_COLS_ADDED)):
+        have = {r[1] for r in c.execute(f"pragma table_info({table})")}
+        for name, kind in added:
+            if name not in have:
+                c.execute(f"alter table {table} add column {name} {kind}")
     return c
 
 
@@ -40,23 +47,16 @@ def upsert_events(c, events):
             upd += 1
         else:
             continue
-        c.execute(f"insert or replace into events ({','.join(COLS)}) values ({','.join('?' * len(COLS))})",
+        # An upsert keeps the judgment columns: a changed magnitude is re-judged by judge.py.
+        c.execute(f"insert into events ({','.join(COLS)}) values ({','.join('?' * len(COLS))}) "
+                  f"on conflict(id) do update set {','.join(f'{k}=excluded.{k}' for k in COLS[1:])}",
                   [e[k] for k in COLS])
     c.commit()
     return new, upd
 
 
-def magnitudes(c):
-    return [r[0] for r in c.execute("select mag from events where mag is not null")]
-
-
 def event_times(c):
     return [r[0] for r in c.execute("select time from events")]
-
-
-def count_in_hour(c, start_iso, end_iso):
-    return c.execute("select count(*) from events where time >= ? and time < ?",
-                     (start_iso, end_iso)).fetchone()[0]
 
 
 def newest_event_time(c):
@@ -66,13 +66,13 @@ def newest_event_time(c):
 
 
 def record_run(c, started, finished, status, fetched=0, new=0, updated=0, alerts=0, error=None,
-               covers_from=None, hour=None, hour_fence=None, hour_n=None):
+               covers_from=None, hour=None, hour_fence=None, hour_n=None, attempts=None):
     """covers_from: start of the span the feed returned. hour, hour_fence, hour_n: the hour this run
     judged, the fence it used (None under the minimum n) and the number of hours behind that fence."""
     c.execute("insert into runs (started, finished, status, fetched, new, updated, alerts, error, "
-              "covers_from, hour, hour_fence, hour_n) values (?,?,?,?,?,?,?,?,?,?,?,?)",
+              "covers_from, hour, hour_fence, hour_n, attempts) values (?,?,?,?,?,?,?,?,?,?,?,?,?)",
               (started, finished, status, fetched, new, updated, alerts, error,
-               covers_from, hour, hour_fence, hour_n))
+               covers_from, hour, hour_fence, hour_n, attempts))
     c.commit()
 
 
@@ -93,9 +93,13 @@ def covered_hours(c, start, n, cur, extra=()):
 
 
 def prune(c, now):
-    """Drop events, runs and alerts older than HISTORY_DAYS before `now` (a UTC datetime)."""
+    """Drop whole hours older than HISTORY_DAYS before `now`: events and judged hours before the hour
+    that holds the cut, hour alerts with their hour, quake alerts with their event, runs by start time."""
     cut = now - timedelta(days=HISTORY_DAYS)
-    c.execute("delete from events where time < ?", (cut.isoformat(timespec="milliseconds"),))
+    floor = cut.replace(minute=0, second=0, microsecond=0)
+    c.execute("delete from events where time < ?", (floor.isoformat(timespec="milliseconds"),))
     c.execute("delete from runs where started < ?", (cut.isoformat(timespec="seconds"),))
-    c.execute("delete from alerts where created < ?", (cut.isoformat(timespec="seconds"),))
+    c.execute("delete from hours where hour < ?", (floor.isoformat(),))
+    c.execute("delete from alerts where event_id like 'hour:%' and substr(event_id, 6) < ?", (floor.isoformat(),))
+    c.execute("delete from alerts where event_id not like 'hour:%' and event_id not in (select id from events)")
     c.commit()

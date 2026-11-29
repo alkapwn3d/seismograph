@@ -45,11 +45,17 @@ jobs:
         run: |
           mkdir -p state
           python -m seismograph run --db state/seismograph.db --prune
-      # These two steps still run after a failed fetch, so the failed run row is saved with the state.
+      # The self-check runs the judging invariant on the whole store. A broken one fails the job here, so the
+      # page is not deployed; the next two steps still run, so the store keeps the failed row.
+      - id: check
+        run: python -m seismograph check --db state/seismograph.db
+      # These two steps still run after a failed fetch or check, so the failed run row is saved with the state.
       # The page is not deployed after a failure: the last deployed page stays up and its script shows
       # the stale banner once it is two hours old.
       - if: ${{ !cancelled() && steps.run.conclusion != 'skipped' }}
-        run: python -m seismograph build-site --db state/seismograph.db --out site
+        env:
+          REPO: ${{ github.repository }}
+        run: python -m seismograph build-site --db state/seismograph.db --out site --repo "https://github.com/$REPO"
       - if: ${{ !cancelled() && steps.run.conclusion != 'skipped' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:

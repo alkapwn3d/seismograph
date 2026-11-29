@@ -1,11 +1,11 @@
-"""CLI: python -m seismograph run [--db PATH] [--feed NAME] | build-site --db PATH --out DIR. Structured JSON log lines on stdout."""
+"""CLI: python -m seismograph run [--db PATH] [--feed NAME] | check --db PATH | build-site --db PATH --out DIR. Structured JSON log lines on stdout."""
 import argparse
 import json
 import sys
 import time
 from datetime import datetime, timedelta, timezone
 
-from . import alert, detect, fetch, store
+from . import alert, fetch, judge, store
 
 
 def log(event, **kw):
@@ -38,46 +38,40 @@ def run_once(db, feed, session, sleep, prune=False, now=None):
     c = store.connect(db)
     feed = pick_feed(c, feed, started)
     log("run_start", feed=feed, db=str(db))
+    stats = {}
     try:
-        events = fetch.fetch_feed(fetch.FEEDS[feed], session=session, sleep=sleep, log=log)
+        events = fetch.fetch_feed(fetch.FEEDS[feed], session=session, sleep=sleep, log=log, stats=stats)
     except fetch.FetchError as e:
-        store.record_run(c, started.isoformat(timespec="seconds"), stamp(), "failed", error=str(e))
+        store.record_run(c, started.isoformat(timespec="seconds"), stamp(), "failed", error=str(e),
+                         attempts=stats.get("attempts"))
         log("run_failed", error=str(e))
         return 1
     span = fetch.FEED_SPANS.get(feed)
     covers_from = (started - span) if span else None
-    # History = rows stored before this run, snapshotted before the upsert.
-    hist_mags = store.magnitudes(c)
-    hist_times = [_dt(t) for t in store.event_times(c)]
-    known = {r[0] for r in c.execute("select id from events")}
+    # The history pass: nothing judged yet (an empty store, or the first run after the judging schema arrived).
+    history = c.execute("select count(*) from events where judged is not null").fetchone()[0] == 0
     new, upd = store.upsert_events(c, events)
-    alerts = detect.detect_events([e for e in events if e["id"] not in known], hist_mags)
-    # Judge the last complete UTC hour; its history is the hours strictly before it that a run saw.
-    cur = started.replace(minute=0, second=0, microsecond=0)
-    target = cur - timedelta(hours=1)
-    hist_counts = []
-    if hist_times:
-        first = min(hist_times).replace(minute=0, second=0, microsecond=0)
-        raw = detect.hourly_counts(hist_times, first, target)
-        seen = store.covered_hours(c, first, len(raw), cur, [(covers_from, started)] if covers_from else ())
-        hist_counts = [n for n, ok in zip(raw, seen) if ok]
-    count = store.count_in_hour(c, target.isoformat(timespec="milliseconds"),
-                                (target + timedelta(hours=1)).isoformat(timespec="milliseconds"))
-    fence = detect.hour_fence(hist_counts)
-    h = detect.detect_hour(hist_counts, count, target)
-    if h:
-        alerts.append(h)
-    thr = detect.mag_threshold(hist_mags)
-    log("thresholds", mag_p99=thr[0] if thr else None, mag_n=len(hist_mags),
-        hour_n=len(hist_counts), hour_count=count, hour=target.isoformat())
+    alerts = judge.judge_events(c, started)
+    alerts += judge.judge_hours(c, started, [(covers_from, started)] if covers_from else ())
+    target = judge.hour_floor(started) - timedelta(hours=1)  # the last complete hour
+    tj = c.execute("select fence, n from hours where hour=?", (target.isoformat(),)).fetchone()
+    log("judged", events_alerts=sum(a["rule"] == judge.MAG_RULE for a in alerts),
+        hour_alerts=sum(a["rule"] == judge.HOUR_RULE for a in alerts), hour=target.isoformat())
     if prune:
         store.prune(c, started)
-    added = alert.record_alerts(c, alerts, session, alert.webhook_url(), log=log)
+    # A history pass is recorded and flagged with its source, never sent: those events are old news.
+    def fresh(a):  # a late find is recorded and shown on the page, never sent
+        end = judge.alert_end(c, a)
+        return end is not None and started - end <= judge.STALE_AFTER
+
+    added = alert.record_alerts(c, alerts, session, None if history else alert.webhook_url(), log=log,
+                                now=started, send=fresh, source="history" if history else None)
     store.record_run(c, started.isoformat(timespec="seconds"), stamp(), "ok",
                      fetched=len(events), new=new, updated=upd, alerts=added,
                      covers_from=covers_from.isoformat(timespec="seconds") if covers_from else None,
-                     hour=target.isoformat(), hour_fence=fence, hour_n=len(hist_counts))
-    log("run_ok", fetched=len(events), new=new, updated=upd, alerts=added, stored=len(known) + new)
+                     hour=target.isoformat(), hour_fence=tj["fence"] if tj else None,
+                     hour_n=tj["n"] if tj else None, attempts=stats.get("attempts"))
+    log("run_ok", fetched=len(events), new=new, updated=upd, alerts=added, stored=c.execute("select count(*) from events").fetchone()[0])
     return 0
 
 
@@ -92,8 +86,30 @@ def main(argv=None, session=None, sleep=time.sleep):
     b = sub.add_parser("build-site")
     b.add_argument("--db", default="seismograph.db")
     b.add_argument("--out", default="site")
+    b.add_argument("--repo", default=None, help="code repository URL for the page's links (default: the page works it out)")
     b.add_argument("--now", default=None, help="UTC ISO time to build for (default: now)")
+    k = sub.add_parser("check", help="self-check: the judging invariant on the whole store; exit 1 on a break")
+    k.add_argument("--db", default="seismograph.db")
     a = p.parse_args(argv)
+    if a.cmd == "check":
+        now = datetime.now(timezone.utc)
+        c = store.connect(a.db)
+        summary, problems = judge.check(c, now)
+        for line in problems:
+            print(f"self-check broken: {line}")
+        if problems:
+            t = now.isoformat(timespec="seconds")
+            last = c.execute("select id from runs order by started desc, id desc limit 1").fetchone()
+            err = f"self-check failed: {problems[0]}"
+            if last:  # the latest run row becomes the failed one, so the strip and the record show it
+                c.execute("update runs set status='failed', error=? where id=?", (err, last["id"]))
+                c.commit()
+            else:
+                store.record_run(c, t, t, "failed", error=err)
+            return 1
+        print("self-check passed: {hours} judged hours, {hour_alerts} hour alerts, {events} judged events, "
+              "{mag_alerts} magnitude alerts".format(**summary))
+        return 0
     if a.cmd == "build-site":
         from . import site
         try:
@@ -102,7 +118,7 @@ def main(argv=None, session=None, sleep=time.sleep):
             p.error("--now is not an ISO time")
         if now.tzinfo is None:
             p.error("--now needs a time zone, e.g. 2026-11-28T18:30:00+00:00")
-        path = site.build_site(a.db, a.out, now)
+        path = site.build_site(a.db, a.out, now, repo=a.repo)
         log("site_built", path=str(path), bytes=path.stat().st_size)
         return 0
     return run_once(a.db, a.feed, session or fetch.make_session(), sleep, a.prune)

@@ -189,16 +189,21 @@ def test_now_without_zone_rejected(tmp_path, capsys):
         cli.run_once(tmp_path / "d.db", "all_day", FakeSession([]), lambda x: None, now=datetime(2026, 1, 1))
 
 
-def test_alerts_pruned_after_7_days(tmp_path):
+def test_alerts_pruned_with_their_hour_and_their_event(tmp_path):
+    """Hour alerts go with their hour, quake alerts with their event (whole hours, not to the second)."""
     c = store.connect(tmp_path / "d.db")
-    old = (NOW - timedelta(days=8)).isoformat(timespec="seconds")
-    new = (NOW - timedelta(days=1)).isoformat(timespec="seconds")
-    for eid, created in (("old", old), ("new", new)):
+    floor = (NOW - timedelta(days=7)).replace(minute=0)
+    ev = lambda eid, t: c.execute("insert into events (id, time, updated, mag) values (?,?,?,2.0)",
+                                  (eid, t.isoformat(timespec="milliseconds"),) * 1 + (t.isoformat(),))
+    ev("gone", floor - timedelta(minutes=1))
+    ev("kept", floor)
+    ids = ["gone", "kept", f"hour:{(floor - timedelta(hours=1)).isoformat()}", f"hour:{floor.isoformat()}"]
+    for eid in ids:
         c.execute("insert into alerts (created, event_id, rule, value, threshold, n) values (?,?,?,?,?,?)",
-                  (created, eid, "mag_above_p99", 6.0, 4.0, 100))
+                  (NOW.isoformat(timespec="seconds"), eid, "mag_above_p99", 6.0, 4.0, 100))
     c.commit()
     store.prune(c, NOW)
-    assert [r[0] for r in c.execute("select event_id from alerts")] == ["new"]
+    assert [r[0] for r in c.execute("select event_id from alerts order by id")] == [ids[1], ids[3]]
 
 
 def test_hours_no_run_saw_stay_out_of_the_history(tmp_path):

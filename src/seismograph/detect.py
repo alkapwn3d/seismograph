@@ -21,21 +21,12 @@ def mag_threshold(history):
     return s[math.ceil(MAG_PERCENTILE * len(s)) - 1], len(s)
 
 
-def detect_events(events, history):
-    th = mag_threshold(history)
-    if th is None:
-        return []
-    return [{"event_id": e["id"], "rule": "mag_above_p99", "value": e["mag"],
-             "threshold": th[0], "n": th[1]}
-            for e in events if e.get("mag") is not None and e["mag"] > th[0]]
-
-
 def hourly_counts(times, start, end):
     """Counts per hour in [start, end), zero-filled. `times` are datetimes (UTC)."""
-    n = int((end - start) / timedelta(hours=1))
+    n = (end - start) // timedelta(hours=1)
     counts = [0] * n
     for t in times:
-        i = int((t - start) / timedelta(hours=1))
+        i = (t - start) // timedelta(hours=1)  # floor: an earlier time is index -1, never 0
         if 0 <= i < n:
             counts[i] += 1
     return counts
@@ -47,11 +38,3 @@ def hour_fence(history_counts):
         return None
     q1, _, q3 = statistics.quantiles(history_counts, n=4)
     return q3 + FENCE_K * (q3 - q1)
-
-
-def detect_hour(history_counts, count, hour):
-    fence = hour_fence(history_counts)
-    if fence is None or count <= fence:
-        return None
-    return {"event_id": f"hour:{hour.isoformat()}", "rule": "hour_count_high", "value": count,
-            "threshold": fence, "n": len(history_counts)}

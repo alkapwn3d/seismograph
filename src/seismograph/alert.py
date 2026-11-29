@@ -12,19 +12,21 @@ def webhook_url():
     return os.environ.get("SEISMOGRAPH_WEBHOOK_URL") or None
 
 
-def record_alerts(c, alerts, session, webhook, log=lambda *a, **k: None):
-    """Insert new alerts, return how many were new. A rerun adds 0."""
+def record_alerts(c, alerts, session, webhook, log=lambda *a, **k: None, now=None, send=None, source=None):
+    """Insert new alerts, return how many were new. A rerun adds 0. send(a) False: recorded, not posted."""
     added = 0
     for a in alerts:
-        cur = c.execute("insert or ignore into alerts (created, event_id, rule, value, threshold, n) "
-                        "values (?,?,?,?,?,?)",
-                        (datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                         a["event_id"], a["rule"], a["value"], a["threshold"], a["n"]))
+        cur = c.execute("insert or ignore into alerts (created, event_id, rule, value, threshold, n, source) "
+                        "values (?,?,?,?,?,?,?)",
+                        ((now or datetime.now(timezone.utc)).isoformat(timespec="seconds"),
+                         a["event_id"], a["rule"], a["value"], a["threshold"], a["n"], source))
         if cur.rowcount == 0:
             continue
         added += 1
         log("alert", **a)
-        if webhook:
+        if webhook and send is not None and not send(a):
+            log("alert_not_sent", event_id=a["event_id"], reason="found late")
+        elif webhook:
             text = (f"seismograph: {a['rule']} on {a['event_id']}: value {a['value']} "
                     f"> threshold {a['threshold']} (n={a['n']})")
             try:
