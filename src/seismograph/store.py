@@ -1,4 +1,5 @@
 """SQLite store. Times are UTC ISO 8601 with fixed width, so string order is time order."""
+import csv
 import sqlite3
 from datetime import datetime, timedelta
 
@@ -103,3 +104,14 @@ def prune(c, now):
     c.execute("delete from alerts where event_id like 'hour:%' and substr(event_id, 6) < ?", (floor.isoformat(),))
     c.execute("delete from alerts where event_id not like 'hour:%' and event_id not in (select id from events)")
     c.commit()
+
+
+def write_report(c, path):
+    """Every stored event as CSV: the events table's columns in table order, newest first. Returns the row count."""
+    cols = [r[1] for r in c.execute("pragma table_info(events)")]
+    rows = c.execute(f"select {','.join(cols)} from events order by time desc, id").fetchall()
+    with open(path, "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(cols)
+        w.writerows(tuple(r) for r in rows)
+    return len(rows)

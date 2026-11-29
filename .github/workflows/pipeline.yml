@@ -42,6 +42,8 @@ jobs:
           key: seismograph-db-none
           restore-keys: seismograph-db-
       - id: run
+        env:
+          SEISMOGRAPH_WEBHOOK_URL: ${{ secrets.SEISMOGRAPH_WEBHOOK_URL }}
         run: |
           mkdir -p state
           python -m seismograph run --db state/seismograph.db --prune

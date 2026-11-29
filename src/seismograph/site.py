@@ -242,6 +242,8 @@ def _mark_svgs():
 
 def build_site(db, out_dir, now, repo=None):
     c = store.connect(db)
+    Path(out_dir).mkdir(parents=True, exist_ok=True)
+    store.write_report(c, Path(out_dir) / "report.csv")
     e = html.escape
     cut = now - timedelta(days=store.HISTORY_DAYS)
     n_events = c.execute("select count(*) from events").fetchone()[0]
@@ -474,6 +476,7 @@ def _finish(body, now, out_dir, summary, repo_attr):
                 f'<a href="{fetch.FEEDS["all_week"]}">the raw week feed</a>, public domain). '
                 f'{LAND_CREDIT + "." if charts.land_path() else ""} Updated hourly. Page built {tm(now, "dt")}. '
                 f'<a class="repo"{repo_attr}>Code and tests</a></p>'
+                '<p><a href="report.csv">Every stored event as a CSV file</a></p>'
                 f'<p class="byline">A portfolio project, built and run end to end by one developer.</p></footer>')
     desc = ("An hourly pipeline that pulls the USGS earthquake feed, stores each quake once, flags large "
             f"quakes and busy hours and rebuilds this page. Now: {summary}.")

@@ -11,6 +11,8 @@ Result: the first live run fetched 248 events from the `all_day` feed in 1 reque
 - `detect.py` magnitude above the stored 99th percentile; hour count above Tukey's upper fence.
 - `judge.py` judges each event once against strictly earlier stored magnitudes, and every complete hour not yet judged against the hours before it; stores the line used; `check` re-derives both from the stored rows.
 - `alert.py` one alert per event and rule; optional Slack-compatible webhook (`SEISMOGRAPH_WEBHOOK_URL`).
+- `cli.py` a failed run also posts to that webhook; a failed post is logged as `alert_failed` and the run still exits 1.
+- `report` writes every stored event as CSV, newest first; `build-site` puts the same file on the page as `report.csv`.
 - `site.py`, `charts.py` one static HTML page: status line and run strip, week sentence, map, alerts table with the hourly chart, largest quakes, how a run works, self-check result. Inline SVG, no outside asset.
 - `.github/workflows/pipeline.yml` tests, run, build, deploy to Pages every hour; state lives in the Actions cache. `keepalive.yml` re-enables the schedule monthly.
 

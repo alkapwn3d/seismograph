@@ -1,4 +1,4 @@
-"""CLI: python -m seismograph run [--db PATH] [--feed NAME] | check --db PATH | build-site --db PATH --out DIR. Structured JSON log lines on stdout."""
+"""CLI: python -m seismograph run [--db PATH] [--feed NAME] | check --db PATH | build-site --db PATH --out DIR | report --db PATH --out FILE. Structured JSON log lines on stdout."""
 import argparse
 import json
 import sys
@@ -45,6 +45,13 @@ def run_once(db, feed, session, sleep, prune=False, now=None):
         store.record_run(c, started.isoformat(timespec="seconds"), stamp(), "failed", error=str(e),
                          attempts=stats.get("attempts"))
         log("run_failed", error=str(e))
+        hook = alert.webhook_url()
+        if hook:
+            try:
+                session.post(hook, json={"text": f"seismograph: run failed at {started.isoformat(timespec='seconds')}: {e}"},
+                             timeout=alert.WEBHOOK_TIMEOUT_SECONDS)
+            except Exception as pe:  # the message can carry the URL path, which is the secret: log the type only
+                log("alert_failed", error=type(pe).__name__)
         return 1
     span = fetch.FEED_SPANS.get(feed)
     covers_from = (started - span) if span else None
@@ -90,7 +97,14 @@ def main(argv=None, session=None, sleep=time.sleep):
     b.add_argument("--now", default=None, help="UTC ISO time to build for (default: now)")
     k = sub.add_parser("check", help="self-check: the judging invariant on the whole store; exit 1 on a break")
     k.add_argument("--db", default="seismograph.db")
+    q = sub.add_parser("report", help="write every stored event as CSV, newest first")
+    q.add_argument("--db", default="seismograph.db")
+    q.add_argument("--out", default="report.csv")
     a = p.parse_args(argv)
+    if a.cmd == "report":
+        n = store.write_report(store.connect(a.db), a.out)
+        log("report_written", path=a.out, rows=n)
+        return 0
     if a.cmd == "check":
         now = datetime.now(timezone.utc)
         c = store.connect(a.db)
